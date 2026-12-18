@@ -27,18 +27,17 @@ Run end to end on Azure Databricks in December 2026 (screenshots in [`docs/scree
 | Approved run | Gate passed, pipeline paused for the required reviewer, model promoted to `champion` with an audit record |
 | Blocked run | Minimum AUC raised to 0.85 by pull request; the gate blocked the 0.807 model and the `champion` alias did not move |
 
-**Human approval required before promotion**
+**Approved run:** all three jobs passed, and promotion waited for a named reviewer, whose approval and reasoning are recorded on the run.
 
-![Approval pending](docs/screenshots/02-approval-pending.png)
+![Approved run with the production approval and reviewer comment](docs/screenshots/01-approved-run.png)
 
-**Promoted model: run summary and Unity Catalog tags**
+**Blocked run:** after the minimum AUC was raised to 0.85 by pull request, training succeeded but the policy gate stopped the 0.807 model, so promotion never ran.
 
-![Run summary](docs/screenshots/01-run-summary-approved.png)
-![Champion version tags](docs/screenshots/04-champion-tags.png)
+![Blocked run: training passed, policy gate failed, promotion skipped](docs/screenshots/02-blocked-run-graph.png)
 
-**Model blocked by policy after the bar was raised**
+The gate's decision is logged with the reason and the thresholds in force:
 
-![Gate blocked](docs/screenshots/03-gate-blocked.png)
+![OPA decision: test AUC 0.807 is below the minimum of 0.85](docs/screenshots/03-gate-blocked.png)
 
 ## What the gate enforces
 
