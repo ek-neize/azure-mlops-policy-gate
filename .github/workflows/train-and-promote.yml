@@ -130,6 +130,7 @@ jobs:
             exit 1
           fi
           echo "approver=$approver" >> "$GITHUB_OUTPUT"
+
       - uses: azure/login@v2
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
