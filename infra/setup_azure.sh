@@ -19,7 +19,7 @@ echo "==> Resource group and Databricks workspace (Premium tier, needed for Unit
 az extension add --name databricks --upgrade --only-show-errors
 az group create --name "$RG" --location "$LOCATION" --tags project=azure-mlops-policy-gate -o none
 az databricks workspace create --resource-group "$RG" --name "$WORKSPACE" \
-  --location "$LOCATION" --sku premium -o none
+  --location "$LOCATION" --sku trial -o none
 WORKSPACE_ID=$(az databricks workspace show -g "$RG" -n "$WORKSPACE" --query id -o tsv)
 WORKSPACE_URL="https://$(az databricks workspace show -g "$RG" -n "$WORKSPACE" --query workspaceUrl -o tsv)"
 
