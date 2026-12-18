@@ -1,0 +1,152 @@
+# Train on Azure Databricks -> OPA policy gate -> human approval -> promote.
+#
+# Authentication is keyless: GitHub's OIDC token is exchanged for an Azure AD
+# token (azure/login), and the Databricks CLI and MLflow reuse that Azure CLI
+# session. No Databricks personal access tokens are stored anywhere.
+name: train-and-promote
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["src/**", "policy/**", "databricks.yml"]
+
+concurrency:
+  group: train-and-promote
+  cancel-in-progress: false
+
+permissions:
+  id-token: write   # OIDC token for Azure login
+  contents: read
+  actions: read     # read who approved the production environment
+
+env:
+  DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+  DATABRICKS_AUTH_TYPE: azure-cli
+  MLFLOW_TRACKING_URI: databricks
+  MLFLOW_REGISTRY_URI: databricks-uc
+  MODEL_NAME: ${{ vars.MODEL_NAME }}
+  BUNDLE_VARS: >-
+    --var=git_sha=${{ github.sha }}
+    --var=model_name=${{ vars.MODEL_NAME }}
+    --var=owner=${{ vars.MODEL_OWNER }}
+
+jobs:
+  train:
+    name: Train on Azure Databricks
+    runs-on: ubuntu-latest
+    if: ${{ vars.DATABRICKS_HOST != '' }}   # skip until Azure is configured
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: databricks/setup-cli@main
+
+      - name: Deploy the training job
+        run: databricks bundle deploy -t dev $BUNDLE_VARS
+
+      - name: Run training (waits for the job to finish)
+        run: databricks bundle run train_model -t dev $BUNDLE_VARS
+
+  policy-gate:
+    name: OPA policy gate
+    needs: train
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.card.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build model card from MLflow
+        id: card
+        run: |
+          python scripts/build_model_card.py --model-name "$MODEL_NAME" --git-sha "${{ github.sha }}"
+          echo "version=$(jq -r .model.version model_card.json)" >> "$GITHUB_OUTPUT"
+
+      - uses: open-policy-agent/setup-opa@v2
+        with:
+          version: latest
+
+      - name: Evaluate promotion policy
+        run: scripts/policy_gate.sh model_card.json policy_decision.json
+
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: policy-evidence
+          path: |
+            model_card.json
+            policy_decision.json
+          retention-days: 90
+
+  promote:
+    name: Promote to champion
+    needs: policy-gate
+    runs-on: ubuntu-latest
+    # Required reviewers on this environment are the human approval gate.
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: policy-evidence
+
+      - name: Find who approved this deployment
+        id: approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          approver=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/approvals" \
+            --jq '[.[] | select(.state == "approved")] | last | .user.login // empty')
+          echo "approver=${approver:-${{ github.actor }}}" >> "$GITHUB_OUTPUT"
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Set champion alias and write audit record
+        run: |
+          python scripts/promote.py \
+            --approver "${{ steps.approval.outputs.approver }}" \
+            --workflow-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
+      - name: Summary
+        run: |
+          {
+            echo "### Promoted ${MODEL_NAME} v${{ needs.policy-gate.outputs.version }} to champion"
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Approved by: @${{ steps.approval.outputs.approver }}"
+            echo "- Policy decision:"
+            echo '```json'
+            cat policy_decision.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

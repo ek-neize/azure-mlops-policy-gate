@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+mlruns/
+mlflow.db
+model_card.json
+policy_decision.json
+.databricks/
+card_*.json
+decision_*.json
+tampered.json
+mlartifacts/

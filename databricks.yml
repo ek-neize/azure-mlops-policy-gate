@@ -1,0 +1,56 @@
+# Databricks Asset Bundle: defines the training job that runs on Azure Databricks.
+# Deployed and run from GitHub Actions; see .github/workflows/train-and-promote.yml.
+# The workspace URL comes from the DATABRICKS_HOST environment variable.
+bundle:
+  name: credit-risk-mlops
+
+variables:
+  git_sha:
+    description: Commit being trained; recorded on the run and the model version.
+    default: local
+  model_name:
+    description: Unity Catalog model name (catalog.schema.model).
+    default: main.mlops_demo.credit_risk_model
+  owner:
+    description: Accountable owner recorded on every model version.
+    default: ekow
+
+resources:
+  jobs:
+    train_model:
+      name: credit-risk-train
+      tasks:
+        - task_key: train
+          job_cluster_key: single_node
+          spark_python_task:
+            python_file: ./src/train.py
+            parameters:
+              - --model-name
+              - ${var.model_name}
+              - --git-sha
+              - ${var.git_sha}
+              - --owner
+              - ${var.owner}
+              - --data-source
+              - openml
+          libraries:
+            - pypi:
+                package: mlflow>=2.16,<4
+      job_clusters:
+        - job_cluster_key: single_node
+          new_cluster:
+            spark_version: 16.4.x-cpu-ml-scala2.12
+            node_type_id: Standard_DS3_v2
+            num_workers: 0
+            data_security_mode: SINGLE_USER
+            spark_conf:
+              spark.master: local[*, 4]
+              spark.databricks.cluster.profile: singleNode
+            custom_tags:
+              ResourceClass: SingleNode
+              project: azure-mlops-policy-gate
+
+targets:
+  dev:
+    mode: development
+    default: true

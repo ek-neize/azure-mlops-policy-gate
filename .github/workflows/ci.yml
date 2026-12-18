@@ -1,0 +1,40 @@
+# Runs on every pull request: policy unit tests plus an end-to-end pipeline test
+# against a local MLflow store. No cloud credentials needed.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - uses: open-policy-agent/setup-opa@v2
+        with:
+          version: latest
+
+      - name: Check policy formatting
+        run: test -z "$(opa fmt --list policy)"
+
+      - name: Policy unit tests
+        run: opa test policy -v
+
+      - name: Pipeline tests (local MLflow, synthetic data)
+        env:
+          MLFLOW_DISABLE_TELEMETRY: "true"
+        run: pytest -q
