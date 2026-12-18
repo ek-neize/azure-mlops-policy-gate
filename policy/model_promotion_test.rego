@@ -6,7 +6,7 @@ import data.model_promotion
 
 good_card := {
 	"model": {"name": "main.mlops_demo.credit_risk_model", "version": "3", "has_signature": true},
-	"metrics": {"auc": 0.81, "train_auc": 0.85, "f1": 0.62},
+	"metrics": {"auc": 0.86, "train_auc": 0.88, "f1": 0.62},
 	"tags": {"owner": "ekow", "data_source": "openml", "data_hash": "abc123", "git_sha": "deadbeef"},
 	"deploy": {"git_sha": "deadbeef"},
 }
