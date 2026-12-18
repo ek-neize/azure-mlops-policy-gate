@@ -125,8 +125,11 @@ jobs:
         run: |
           approver=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/approvals" \
             --jq '[.[] | select(.state == "approved")] | last | .user.login // empty')
-          echo "approver=${approver:-${{ github.actor }}}" >> "$GITHUB_OUTPUT"
-
+          if [ -z "$approver" ]; then
+            echo "::error::No recorded approval for the production environment. Refusing to promote."
+            exit 1
+          fi
+          echo "approver=$approver" >> "$GITHUB_OUTPUT"
       - uses: azure/login@v2
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
