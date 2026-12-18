@@ -1,5 +1,7 @@
 # Azure MLOps with a policy-as-code promotion gate
 
+![ci](https://github.com/ek-neize/azure-mlops-policy-gate/actions/workflows/ci.yml/badge.svg)
+
 A credit-risk model trained on **Azure Databricks**, tracked and registered in **MLflow** (Unity Catalog), and promoted through a **GitHub Actions** pipeline that is gated by **Open Policy Agent** rules and a human approval. Every promoted model version carries an audit record: who approved it, which commit and data produced it, and the policy decision that let it through.
 
 ```mermaid
