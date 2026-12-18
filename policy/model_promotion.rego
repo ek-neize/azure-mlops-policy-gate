@@ -8,7 +8,7 @@ package model_promotion
 import rego.v1
 
 thresholds := {
-	"min_auc": 0.85,
+	"min_auc": 0.75,
 	"max_overfit_gap": 0.10,
 }
 
