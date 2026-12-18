@@ -15,6 +15,31 @@ flowchart LR
     F -->|approved| G[Set 'champion' alias<br/>+ audit record in MLflow]
 ```
 
+## Results
+
+Run end to end on Azure Databricks in December 2026 (screenshots in [`docs/screenshots`](docs/screenshots)).
+
+| | Outcome |
+| --- | --- |
+| Model | Logistic regression on the German Credit dataset (1,000 applicants) |
+| Test AUC / train AUC | 0.807 / 0.832 (overfit gap 0.025) |
+| Reproducibility | Identical metrics on a laptop (SQLite MLflow) and on Databricks: same code, data hash and seed |
+| Approved run | Gate passed, pipeline paused for the required reviewer, model promoted to `champion` with an audit record |
+| Blocked run | Minimum AUC raised to 0.85 by pull request; the gate blocked the 0.807 model and the `champion` alias did not move |
+
+**Human approval required before promotion**
+
+![Approval pending](docs/screenshots/02-approval-pending.png)
+
+**Promoted model: run summary and Unity Catalog tags**
+
+![Run summary](docs/screenshots/01-run-summary-approved.png)
+![Champion version tags](docs/screenshots/04-champion-tags.png)
+
+**Model blocked by policy after the bar was raised**
+
+![Gate blocked](docs/screenshots/03-gate-blocked.png)
+
 ## What the gate enforces
 
 Rules live in [`policy/model_promotion.rego`](policy/model_promotion.rego) and are unit tested in [`policy/model_promotion_test.rego`](policy/model_promotion_test.rego). Changing a threshold is a reviewed pull request.
@@ -65,24 +90,36 @@ The tests train on synthetic data against a SQLite MLflow store, build the model
 
 ## Run it on Azure
 
+Prerequisites: Azure CLI and GitHub CLI logged in, `jq`, and a pay-as-you-go Azure subscription (free-trial subscriptions are limited to 4 vCPUs, which is tight for Databricks).
+
 1. **Create the repo on GitHub** and push this code. Make it public so environment approvals work on a free plan.
-2. **Azure setup.** With the Azure CLI logged in:
+2. **Run the setup script:**
    ```bash
    GITHUB_REPO=<your-user>/azure-mlops-policy-gate ./infra/setup_azure.sh
    ```
-   It creates the resource group, a Premium Databricks workspace, a service principal and its GitHub OIDC federation, then prints the exact follow-up commands.
-3. **Follow the printed steps:** set the GitHub secrets and variables, create the Unity Catalog schema and grants, and create a `production` environment with yourself as required reviewer.
-4. **Run it:** Actions → *train-and-promote* → *Run workflow*. Approve the `production` step when the gate passes.
-5. **Check the result** in Databricks: Catalog → your model → version with alias `champion`, its tags, and the run's `audit/` artifact.
+   It creates the resource group, a Trial-tier Databricks workspace, the service principal and its OIDC federation (both subject formats), the repo secrets, and the protected `production` environment (required reviewer, no admin bypass, `main` only).
+3. **Finish in Databricks** with the steps the script prints: add the service principal to the workspace, create the `mlops_demo` schema and grants, then set `MODEL_NAME` and `DATABRICKS_HOST`.
+4. **Run it:** `gh workflow run train-and-promote --ref main`. Read the gate's decision, then approve the `production` deployment.
+5. **Check the result** in Databricks: Catalog → your model → the version with alias `champion`, its tags, and the source run's `audit/` artifact.
+6. **Tear down the same day** with the commands the script prints.
 
-Try a failing case too: raise `min_auc` to 0.95 in the policy, push, and watch the gate block promotion with the reason.
+To see a blocked run, raise `min_auc` in the policy (and the passing test card's AUC to match) through a pull request. The merge triggers training and the gate blocks the model.
 
 ### Cost
 
-Training runs on one small single-node VM (Standard_DS3_v2) for a few minutes per run, and the cluster shuts down after the job. A new Azure account's free credit and the 14-day Databricks Premium trial cover this, but set a budget alert anyway and delete the resource group when you're done (command printed by the setup script). Free subscriptions have a low vCPU quota; this cluster uses 4 vCPUs.
+Databricks charges only while compute runs: each training run is one single-node Standard_DS3_v2 job cluster for a few minutes. The Trial tier gives 14 days of free DBUs, but a workspace created as Premium cannot be switched to Trial later. The workspace's default networking includes a NAT gateway that bills hourly for as long as the workspace exists, so set a budget alert and delete the resource group when you are done.
+
+## Lessons learned
+
+- **An approval control can fail open.** The first cloud run promoted without the approval prompt and still recorded an approver: the environment protection had not been saved, and the workflow fell back to the user who triggered the run. Promotion now fails closed when no approval is recorded, and the environment is configured through the API so the settings are verifiable.
+- **GitHub OIDC subjects now carry immutable IDs.** Azure rejected the first login because the token subject was `repo:owner@<id>/repo@<id>:...`, not the name-only form. The IDs stop a deleted or renamed repo from being re-created by someone else and inheriting the trust. The setup script now creates credentials for both formats.
+- **Unity Catalog vends storage credentials.** The gate could not read the registered model on a plain GitHub runner: Unity Catalog issues short-lived credentials so the client reads straight from Azure storage, which needs the Azure storage SDK (`mlflow[databricks]`). CI used a local MLflow store, so only the first cloud run exposed it. An integration test against a real workspace would catch this earlier.
+- **Verify before re-running.** Two failed runs came from fixes that had not landed yet (secrets set after the run started; a pull request that had not merged). Comparing timestamps and checking `git show origin/main:<file>` saves a ten-minute training run.
 
 ## Possible extensions
 
 - Terraform for the workspace, identity and Unity Catalog grants.
+- A scheduled job that re-checks the current champion against the latest policy.
 - Serve the champion model with Databricks Model Serving and add a drift monitor.
 - A fairness check in the policy (e.g. approval-rate parity across a protected attribute).
+- A waiver file (rule, justification, approver, expiry) for reviewed, time-boxed policy exceptions.
